@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(ownerUid) {
+      return signedIn() && request.auth.uid == ownerUid;
+    }
+
+    function staffLink() {
+      return get(/databases/$(database)/documents/staffLinks/$(request.auth.uid));
+    }
+
+    function isStaffOf(ownerUid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/staffLinks/$(request.auth.uid))
+        && staffLink().data.ownerUid == ownerUid;
+    }
+
+    function staffRole(ownerUid) {
+      return isStaffOf(ownerUid) ? staffLink().data.role : null;
+    }
+
+    function canReadOwner(ownerUid) {
+      return isOwner(ownerUid) || isStaffOf(ownerUid);
+    }
+
+    function canWriteOwner(ownerUid) {
+      return isOwner(ownerUid) || (isStaffOf(ownerUid) && staffRole(ownerUid) == 'admin');
+    }
+
+    // staffLinks/{staffUid}
+    // Owner creates/updates access. Staff can read their own link.
+    match /staffLinks/{staffUid} {
+      allow read: if signedIn() && (request.auth.uid == staffUid || request.auth.uid == resource.data.ownerUid);
+
+      allow create, update: if signedIn()
+        && request.auth.uid == request.resource.data.ownerUid
+        && request.resource.data.role in ['admin','viewer'];
+
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerUid;
+    }
+
+    // users/{ownerUid}/...
+    match /users/{ownerUid} {
+      allow read: if canReadOwner(ownerUid);
+      allow write: if canWriteOwner(ownerUid);
+
+      match /{document=**} {
+        allow read: if canReadOwner(ownerUid);
+        allow create, update, delete: if canWriteOwner(ownerUid);
+      }
+    }
+  }
+}
